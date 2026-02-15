@@ -37,3 +37,4 @@
 ## Completed
 | ID | Title | Est. | Actual | Branch | Completed |
 |----|-------|------|--------|--------|-----------|
+| FB-001 | Initialize DevSecOps framework template | 2h | 1.5h | feature/verify-pipeline | 2026-02-15 |

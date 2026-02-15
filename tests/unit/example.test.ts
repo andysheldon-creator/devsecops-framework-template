@@ -1,7 +1,8 @@
+import { main } from '../../src/index';
+
 /**
- * Example unit test to validate the framework setup.
- * Replace with your actual tests. This file serves as a template
- * showing conventions: describe blocks, clear test names, AAA pattern.
+ * Unit tests for the framework template.
+ * Demonstrates conventions: describe blocks, clear test names, AAA pattern.
  */
 describe('Framework Setup', () => {
   it('should pass a basic assertion', () => {
@@ -21,5 +22,16 @@ describe('Framework Setup', () => {
 
     const result = await fetchData();
     expect(result).toBe('data');
+  });
+});
+
+describe('main()', () => {
+  it('should log initialization message', () => {
+    const consoleSpy = jest.spyOn(console, 'log').mockImplementation();
+
+    main();
+
+    expect(consoleSpy).toHaveBeenCalledWith('Framework template initialized');
+    consoleSpy.mockRestore();
   });
 });
