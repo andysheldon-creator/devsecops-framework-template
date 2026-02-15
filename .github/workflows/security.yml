@@ -1,0 +1,69 @@
+name: Security Scan (Scheduled + Manual)
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'  # Every Monday at 6:00 UTC
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'Target URL for DAST scan'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  full-security-scan:
+    name: Full Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+
+      # SAST: ESLint Security
+      - name: ESLint Security Scan
+        run: npx eslint . --config config/eslint-security.js --format json --output-file security-eslint.json || true
+
+      # SAST: Semgrep (full ruleset including OWASP + CWE)
+      - name: Semgrep Full Scan
+        uses: docker://semgrep/semgrep:latest
+        with:
+          args: >
+            semgrep scan
+            --config p/javascript
+            --config p/typescript
+            --config p/nodejs
+            --config p/owasp-top-ten
+            --config p/cwe-top-25
+            --json --output security-semgrep.json .
+
+      # SCA: npm audit
+      - name: Dependency Audit
+        run: npm audit --json > security-npm-audit.json 2>&1 || true
+
+      # DAST (if URL provided or secret exists)
+      - name: DAST Scan
+        if: inputs.target_url || env.HAS_STAGING_URL == 'true'
+        uses: zaproxy/action-full-scan@v0.13.0
+        with:
+          target: ${{ inputs.target_url || secrets.STAGING_URL }}
+          cmd_options: '-J security-zap.json'
+          allow_issue_writing: false
+        env:
+          HAS_STAGING_URL: ${{ secrets.STAGING_URL != '' }}
+        continue-on-error: true
+
+      # Aggregate and upload
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-audit-${{ github.run_number }}
+          path: security-*.json
+          retention-days: 90

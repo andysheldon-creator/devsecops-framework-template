@@ -1,0 +1,42 @@
+# OWASP ZAP Configuration for DAST scanning
+# Used by scripts/run-dast.sh and .github/workflows/security.yml
+
+env:
+  contexts:
+    - name: "Default Context"
+      urls:
+        - "${STAGING_URL}"
+      includePaths:
+        - "${STAGING_URL}/.*"
+      excludePaths:
+        - ".*\\.js$"
+        - ".*\\.css$"
+        - ".*\\.png$"
+        - ".*\\.jpg$"
+
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+
+  jobs:
+    - type: passiveScan-config
+      parameters:
+        maxAlertsPerRule: 10
+        scanOnlyInScope: true
+    - type: spider
+      parameters:
+        maxDuration: 5
+        maxDepth: 5
+    - type: passiveScan-wait
+      parameters:
+        maxDuration: 10
+    - type: activeScan
+      parameters:
+        maxRuleDurationInMins: 5
+        maxScanDurationInMins: 30
+    - type: report
+      parameters:
+        template: "traditional-json"
+        reportDir: "/zap/reports"
+        reportFile: "zap-report"

@@ -1,0 +1,214 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: ['**']
+    branches-ignore: ['main']
+  pull_request:
+    branches: ['main']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+jobs:
+  # ──────────────────────────────────────────────
+  # STAGE 1: Lint
+  # ──────────────────────────────────────────────
+  lint:
+    name: Lint & Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npx eslint . --config config/eslint-security.js --format json --output-file eslint-results.json
+      - name: Upload lint results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eslint-results
+          path: eslint-results.json
+
+  # ──────────────────────────────────────────────
+  # STAGE 2: SAST
+  # ──────────────────────────────────────────────
+  sast:
+    name: SAST - Static Security Analysis
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+
+      # Semgrep
+      - name: Run Semgrep
+        uses: docker://semgrep/semgrep:latest
+        with:
+          args: semgrep scan --config p/javascript --config p/typescript --config p/nodejs --json --output semgrep-results.json .
+
+      # npm audit
+      - name: npm audit
+        run: npm audit --audit-level=high --json > npm-audit-results.json 2>&1 || true
+
+      - name: Check npm audit for critical/high
+        run: |
+          if npm audit --audit-level=high 2>&1 | grep -q "found 0 vulnerabilities"; then
+            echo "No high/critical vulnerabilities"
+          else
+            echo "::error::High or critical vulnerabilities found in dependencies"
+            npm audit --audit-level=high 2>&1 || true
+            exit 1
+          fi
+
+      - name: Upload SAST results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sast-results
+          path: |
+            semgrep-results.json
+            npm-audit-results.json
+
+  # ──────────────────────────────────────────────
+  # STAGE 3: Unit Tests
+  # ──────────────────────────────────────────────
+  unit-tests:
+    name: Unit Tests & Coverage
+    needs: sast
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Run tests with coverage
+        run: npx jest --config config/jest.config.js --coverage --ci
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+
+  # ──────────────────────────────────────────────
+  # STAGE 4: Build
+  # ──────────────────────────────────────────────
+  build:
+    name: Build
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: dist/
+
+  # ──────────────────────────────────────────────
+  # STAGE 5: Deploy Staging
+  # ──────────────────────────────────────────────
+  deploy-staging:
+    name: Deploy to Staging
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    environment: staging
+    outputs:
+      staging_url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-output
+          path: dist/
+      - name: Deploy to staging
+        id: deploy
+        run: |
+          # PROJECT-SPECIFIC: Replace with your deployment commands
+          # Examples:
+          #   - Vercel: npx vercel --token ${{ secrets.VERCEL_TOKEN }}
+          #   - Railway: railway up
+          #   - Docker: docker build && docker push && kubectl apply
+          echo "url=${{ secrets.STAGING_URL }}" >> $GITHUB_OUTPUT
+          echo "Deploy step placeholder - configure per project"
+
+  # ──────────────────────────────────────────────
+  # STAGE 6: DAST
+  # ──────────────────────────────────────────────
+  dast:
+    name: DAST - Dynamic Security Analysis
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ZAP Full Scan
+        uses: zaproxy/action-full-scan@v0.13.0
+        with:
+          target: ${{ needs.deploy-staging.outputs.staging_url || secrets.STAGING_URL }}
+          rules_file_name: 'config/zap-config.yml'
+          cmd_options: '-J zap-report.json'
+          allow_issue_writing: false
+        continue-on-error: true
+
+      - name: Upload DAST results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dast-results
+          path: |
+            zap-report.json
+            zap_report.html
+
+  # ──────────────────────────────────────────────
+  # STAGE 7: E2E Tests
+  # ──────────────────────────────────────────────
+  e2e-tests:
+    name: E2E Tests
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+      - name: Run E2E tests
+        run: npx playwright test --config config/playwright.config.ts
+        env:
+          STAGING_URL: ${{ needs.deploy-staging.outputs.staging_url || secrets.STAGING_URL }}
+      - name: Upload E2E results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            playwright-report/
+            test-results/

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+sast-*.json
+dast-reports/
+zap-report.*
+.env
+.env.*
